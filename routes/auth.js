@@ -78,6 +78,7 @@ const router = express.Router();
  *         description: User already exists
  */
 router.post("/register", async (req, res) => {
+    console.log("REGISTER ROUTE STARTED");
     try {
         const { email, password } = req.body;
 
@@ -119,7 +120,7 @@ router.post("/register", async (req, res) => {
 
         // 5. Bcrypt: Hash the password before storing it; the plain password is not saved.
         const hashedPassword = await bcrypt.hash(password, 10);
-
+console.log("CHECKING DATABASE INSERT");
         // Store the validated email and hashed password
         const result = await pool.query(
             `INSERT INTO users (email, password)
@@ -127,25 +128,30 @@ router.post("/register", async (req, res) => {
              RETURNING id, email, created_at`,
             [cleanEmail, hashedPassword]
         );
+        console.log("DATABASE INSERT SUCCESSFUL:", result.rows[0]);
+        console.log("ADDING EMAIL QUEUE JOB");
         // Add a background job to the email queue.
         // Redis will store this job until the worker processes it.
-        // await emailQueue.add("welcomeEmail", {
-        //     email: email,
-        // });
+        await emailQueue.add("welcomeEmail", {
+            
+            email: email,
+        });
+        console.log("EMAIL QUEUE JOB ADDED SUCCESSFULLY");
 
         res.status(201).json({
             message: "User registered successfully",
             user: result.rows[0]
         });
 
-    } catch (error) {
-        // 14. Error handling: Log the server-side error while returning a safe response.
-        console.error(error);
+     } catch (error) {
+    console.error("REGISTER ERROR:", error);
+    console.error("ERROR MESSAGE:", error.message);
+    console.error("ERROR STACK:", error.stack);
 
-        res.status(500).json({
-            message: "Server error"
-        });
-    }
+    res.status(500).json({
+        message: "Server error"
+    });
+}
 });
 
 

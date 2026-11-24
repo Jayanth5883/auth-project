@@ -18,6 +18,9 @@ import userRoutesV2 from "./routes/v2/users.js";
 import profileRoutes from "./routes/v1/profile.js";
 import employeeRoutes from "./routes/employees.js"
 
+// Import and start email worker
+import "./workers/emailWorker.js";
+
 import authenticateJWT from "./middleware/authMiddleware.js";
 
 // Import error handler
@@ -68,12 +71,55 @@ app.use("/api/v1/profile", profileRoutes);
 app.use("/api/employees",authenticateJWT,employeeRoutes)
 
 // --------------------------------------------------
-// TEST ROUTE
+// MAIN ROUTE
 // --------------------------------------------------
 
+// Home page
 app.get("/", (req, res) => {
-    // Provide a small health-check response for the running server.
-    res.send("Authentication server is running");
+    res.send(`
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>Auth Project</title>
+            <style>
+                body {
+                    font-family: Arial, sans-serif;
+                    text-align: center;
+                    padding-top: 100px;
+                    background-color: #f4f4f4;
+                }
+
+                h1 {
+                    color: #333;
+                }
+
+                p {
+                    color: #666;
+                }
+
+                a {
+                    display: inline-block;
+                    padding: 12px 25px;
+                    background-color: #2563eb;
+                    color: white;
+                    text-decoration: none;
+                    border-radius: 6px;
+                    font-weight: bold;
+                }
+
+                a:hover {
+                    background-color: #1d4ed8;
+                }
+            </style>
+        </head>
+        <body>
+            <h1>Authentication Server</h1>
+            <p>Welcome to the Auth Project API.</p>
+
+            <a href="/api-docs/">Open Swagger Documentation</a>
+        </body>
+        </html>
+    `);
 });
 
 
