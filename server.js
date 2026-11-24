@@ -100,7 +100,7 @@ app.get("/", (req, res) => {
                 a {
                     display: inline-block;
                     padding: 12px 25px;
-                    background-color: #2563eb;
+                    background-color: #737477;
                     color: white;
                     text-decoration: none;
                     border-radius: 6px;
@@ -108,7 +108,7 @@ app.get("/", (req, res) => {
                 }
 
                 a:hover {
-                    background-color: #1d4ed8;
+                    background-color: #111213;
                 }
             </style>
         </head>
