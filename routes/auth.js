@@ -35,8 +35,6 @@ import emailQueue from "../queues/emailQueue.js";
 const router = express.Router();
 
 
-
-
 // ==================================================
 // REGISTER
 // ==================================================
@@ -131,9 +129,9 @@ router.post("/register", async (req, res) => {
         );
         // Add a background job to the email queue.
         // Redis will store this job until the worker processes it.
-        await emailQueue.add("welcomeEmail", {
-            email: email,
-        });
+        // await emailQueue.add("welcomeEmail", {
+        //     email: email,
+        // });
 
         res.status(201).json({
             message: "User registered successfully",
@@ -262,7 +260,7 @@ router.post("/login", async (req, res) => {
             process.env.ACCESS_TOKEN_SECRET,
 
             {
-                expiresIn: "15m"
+                expiresIn: "1hr"
             }
         );
 
@@ -398,6 +396,143 @@ router.get(
 );
 
 
+
+// ==================================================
+// CHANGE PASSWORD
+// ==================================================
+//
+// PUT /auth/change-password
+//
+// Allows an authenticated user to change their password.
+// The user must provide:
+// 1. Current password
+// 2. New password
+//
+// ==================================================
+
+/**
+ * @swagger
+ * /auth/change-password:
+ *   put:
+ *     summary: Change the authenticated user's password
+ *     tags:
+ *       - Authentication
+ *     security:
+ *       - bearerAuth: []
+ *     requestBody:
+ *       required: true
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             required:
+ *               - currentPassword
+ *               - newPassword
+ *             properties:
+ *               currentPassword:
+ *                 type: string
+ *                 format: password
+ *                 example: password123
+ *               newPassword:
+ *                 type: string
+ *                 format: password
+ *                 example: newpassword123
+ *     responses:
+ *       200:
+ *         description: Password changed successfully
+ *       400:
+ *         description: Invalid input
+ *       401:
+ *         description: Current password is incorrect or access token is invalid
+ *       404:
+ *         description: User not found
+ */
+router.put(
+    "/change-password",
+    authenticateJWT,
+    async (req, res) => {
+
+        try {
+
+            // Get current and new password from request body
+            const { currentPassword, newPassword } = req.body;
+
+            // Check that both passwords were provided
+            if (!currentPassword || !newPassword) {
+                return res.status(400).json({
+                    message: "Current password and new password are required"
+                });
+            }
+
+            // Check minimum length of the new password
+            if (newPassword.length < 8) {
+                return res.status(400).json({
+                    message: "New password must be at least 8 characters"
+                });
+            }
+
+            // Get the authenticated user's ID from the JWT
+            const userId = req.user.id;
+
+            // Find the user's current hashed password
+            const result = await pool.query(
+                "SELECT password FROM users WHERE id = $1",
+                [userId]
+            );
+
+            // Check whether the user exists
+            if (result.rows.length === 0) {
+                return res.status(404).json({
+                    message: "User not found"
+                });
+            }
+
+            // Get the hashed password from the database
+            const hashedPassword = result.rows[0].password;
+
+            // Compare the current password with the stored hash
+            const passwordMatch = await bcrypt.compare(
+                currentPassword,
+                hashedPassword
+            );
+
+            // Current password is incorrect
+            if (!passwordMatch) {
+                return res.status(401).json({
+                    message: "Current password is incorrect"
+                });
+            }
+
+            // Hash the new password before storing it
+            const newHashedPassword = await bcrypt.hash(
+                newPassword,
+                10
+            );
+
+            // Update the password in the database
+            await pool.query(
+                "UPDATE users SET password = $1 WHERE id = $2",
+                [newHashedPassword, userId]
+            );
+
+            // Send success response
+            res.json({
+                message: "Password changed successfully"
+            });
+
+        } catch (error) {
+
+            // Log the actual error on the server
+            console.error(error);
+
+            // Send safe error response
+            res.status(500).json({
+                message: "Server error"
+            });
+        }
+    }
+);
+
 // ==================================================
 // REFRESH TOKEN
 // ==================================================
@@ -532,6 +667,62 @@ router.get(
             user: req.user
         });
 
+    }
+);
+
+// ==================================================
+// DELETE USER
+// ==================================================
+//
+// DELETE /auth/users/:id
+//
+// Admin can delete a user by ID.
+// ==================================================
+
+router.delete(
+    "/users/:id",
+    authenticateJWT,
+    authorizeRole("admin"),
+    async (req, res) => {
+
+        try {
+            // Get user ID from URL
+            const userId = Number(req.params.id);
+
+            // Check whether the ID is valid
+            if (!Number.isInteger(userId) || userId <= 0) {
+                return res.status(400).json({
+                    message: "Invalid user ID"
+                });
+            }
+
+            // Delete the user from PostgreSQL
+            const result = await pool.query(
+                "DELETE FROM users WHERE id = $1 RETURNING id, email, role",
+                [userId]
+            );
+
+            // User was not found
+            if (result.rows.length === 0) {
+                return res.status(404).json({
+                    message: "User not found"
+                });
+            }
+
+            // Send deleted user information
+            res.json({
+                message: "User deleted successfully",
+                user: result.rows[0]
+            });
+
+        } catch (error) {
+
+            console.error(error);
+
+            res.status(500).json({
+                message: "Server error"
+            });
+        }
     }
 );
 

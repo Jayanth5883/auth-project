@@ -6,6 +6,7 @@ import pool from "../../db.js";
 import authenticateJWT from "../../middleware/authMiddleware.js";
 import authorizeRole from "../../middleware/authorizeRole.js";
 
+// Create the router that serves version 1 user-list endpoints.
 const router = express.Router();
 
 /**
@@ -48,10 +49,11 @@ const router = express.Router();
  */
 
 router.get(
+    // This endpoint is mounted by server.js at /api/v1/users.
     "/",
     authenticateJWT,
-    authorizeRole("admin"),
     async (req, res, next) => {
+        
 
         try {
             // 11. Pagination: page and limit select a bounded slice of users.

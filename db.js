@@ -6,7 +6,7 @@ import pg from "pg";
 // Import dotenv so we can read values from .env
 import dotenv from "dotenv";
 
-dotenv.config();
+dotenv.config();// Loads variables from .env into process.env
 
 // 16. Secrets management: DATABASE_URL is read from the environment rather than
 // being stored as a credential in the source code.

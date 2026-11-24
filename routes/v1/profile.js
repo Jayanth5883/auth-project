@@ -5,6 +5,7 @@ import express from "express";
 import pool from "../../db.js";
 import authenticateJWT from "../../middleware/authMiddleware.js";
 
+// Create the router for version 1 profile endpoints.
 const router = express.Router();
 
 /**
@@ -41,6 +42,7 @@ const router = express.Router();
 router.get("/:id", authenticateJWT, async (req, res, next) => {
 
     try {
+        // Read the profile identifier supplied in the request URL.
         // Get the ID from the URL
         // Example: /api/v1/profile/5
         const requestedUserId = Number(req.params.id);

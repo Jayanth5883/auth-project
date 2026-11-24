@@ -91,9 +91,8 @@
 - `next(error)` is used by protected routes intended to forward unexpected failures.
 
 
-
-
-
+ 
+------Added redis ,background jobs--------
 1. created redis cloud database 
 2. added db details to the .env
 3. ioredis is a Node.js library used to connect your Node.js application to Redis.
@@ -153,3 +152,18 @@ defaultJobOptions: {
 
 
 
+-----Updated Swagger/OpenAPI documentation------
+Installed swagger-jsdoc
+Installed swagger-ui-express
+Created swagger.js
+Configured OpenAPI 3.0
+Added API information and server URL
+Added JWT Bearer authentication documentation
+Added User and Error schemas
+Added Swagger documentation to your authentication routes
+Documented V1/V2 users APIs
+Documented pagination and role filtering
+Documented profile {id} parameter
+Documented authentication and response codes
+Connected Swagger UI to /api-docs
+Verified Swagger UI works at http://localhost:3000/api-docs
