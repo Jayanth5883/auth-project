@@ -167,3 +167,6 @@ Documented profile {id} parameter
 Documented authentication and response codes
 Connected Swagger UI to /api-docs
 Verified Swagger UI works at http://localhost:3000/api-docs
+
+https://auth-project-45lp.onrender.com/
+https://auth-project-45lp.onrender.com/api-docs/
