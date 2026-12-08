@@ -70,10 +70,16 @@ router.post("/", async (req, res) => {
         [name, email, department, salary]
     );
 
-    res.status(201).json({
-        message: "Employee created successfully",
-        employee: result.rows[0]
-    });
+// Get Socket.IO instance
+const io = req.app.get("io");
+
+// Broadcast employee creation notification
+io.to("employees").emit("employee:created", result.rows[0]);
+
+res.status(201).json({
+    message: "Employee created successfully",
+    employee: result.rows[0]
+});
 });
 
 
@@ -246,6 +252,14 @@ router.patch("/:id", async (req, res) => {
         });
     }
 
+    //Get Socket.IO instance
+    const io=req.app.get("io");
+
+    // Broadcast employee update notification
+    io.to("employees").emit("employee:updated",result.rows[0]);
+
+    console.log("Employee update notification emitted:",result.rows[0]);
+
     res.status(200).json({
         message: "Employee updated successfully",
         employee: result.rows[0]
@@ -300,6 +314,14 @@ router.delete("/:id", async (req, res) => {
             message: "Employee not found"
         });
     }
+
+    // Get Socket.IO instance
+    const io=req.app.get("io");
+
+    // Broadcast employee deletion notification
+    io.to("employees").emit("employee:deleted",result.rows[0].id);
+
+    console.log("Employee deleted notification emitted:",result.rows[0].id);
 
     res.status(200).json({
         message: "Employee deleted successfully",

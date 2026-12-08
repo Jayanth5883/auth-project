@@ -1,6 +1,11 @@
 // Import Express
 import express from "express";
 
+import { createServer } from "node:http";
+import { Server } from "socket.io";
+
+import socketAuthMiddleware from "./middleware/socketAuthMiddleware.js";
+
 // Import dotenv
 import dotenv from "dotenv";
 
@@ -32,6 +37,36 @@ dotenv.config();
 // Create the Express application that receives and dispatches HTTP requests.
 // Create Express application
 const app = express();
+
+// Create HTTP server using express 
+const httpServer=createServer(app);
+
+// Attach Socket.io to the HTTP server 
+const io=new Server(httpServer);
+
+// Authenticate every incoming Socket.IO connection
+io.use(socketAuthMiddleware);
+
+// Make Socket.Io accessible inside Express routes
+app.set("io",io);
+
+io.on("connection", (socket) => {
+    console.log("Client connected:", socket.id);
+
+    // Join the employees room
+    socket.join("employees");
+
+    console.log("Client joined employees room");
+
+    console.log(
+        "Room members:",
+        io.sockets.adapter.rooms.get("employees")?.size
+    );
+
+    socket.on("disconnect", () => {
+        console.log("Client disconnected:", socket.id);
+    });
+});
 
 
 // Use the configured port, or default to port 3000 for local development.
@@ -134,7 +169,8 @@ app.use(errorHandler);
 // START SERVER
 // --------------------------------------------------
 
-app.listen(PORT, () => {
+httpServer.listen(PORT, () => {
     // Start accepting requests after all middleware and routes are registered.
     console.log(`Server running on http://localhost:${PORT}`);
+    console.log("Socket.io server is ready")
 });
