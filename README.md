@@ -170,3 +170,9 @@ Verified Swagger UI works at http://localhost:3000/api-docs
 
 https://auth-project-45lp.onrender.com/
 https://auth-project-45lp.onrender.com/api-docs/
+
+FOR USER LOCAL TESTING IN POWER SHELL $env:SERVER_ENV="local"
+node socket-client.js
+
+FOR RENDER TESTING -$env:SERVER_ENV="production"
+node socket-client.js

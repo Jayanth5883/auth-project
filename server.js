@@ -50,21 +50,70 @@ io.use(socketAuthMiddleware);
 // Make Socket.Io accessible inside Express routes
 app.set("io",io);
 
+// Store online users and their socket id's
+
+const onlineUsers = new Map();
+
 io.on("connection", (socket) => {
     console.log("Client connected:", socket.id);
 
-    // Join the employees room
+    const userId = socket.user.id;
+
+    socket.join(`user:${userId}`);
     socket.join("employees");
 
-    console.log("Client joined employees room");
+    // Check whether this is the user's first connection
+    const isFirstConnection = !onlineUsers.has(userId);
 
-    console.log(
-        "Room members:",
-        io.sockets.adapter.rooms.get("employees")?.size
-    );
+    if (isFirstConnection) {
+        onlineUsers.set(userId, new Set());
+    }
+
+    // Store socket ID
+    onlineUsers.get(userId).add(socket.id);
+
+    console.log("Online users:", onlineUsers);
+
+    // Notify when the user comes online for the first time
+    if (isFirstConnection) {
+        io.emit("user:online", { userId });
+        console.log(`User ${userId} is online`);
+    }
+
+    // Private message event
+    socket.on("private:message",(data)=>{
+        console.log("Private message event recieved:", data);
+
+        const {receiverId,message}=data;
+        console.log("Sending to room:", `user:${receiverId}`)
+
+        // Send message to the recievers private room
+        io.to(`user:${receiverId}`).emit("private:message",{
+            senderId:userId,
+            message
+        })
+    })
 
     socket.on("disconnect", () => {
         console.log("Client disconnected:", socket.id);
+
+        const userSockets = onlineUsers.get(userId);
+
+        if (userSockets) {
+            userSockets.delete(socket.id);
+
+            // User goes offline only when all connections close
+            if (userSockets.size === 0) {
+                onlineUsers.delete(userId);
+
+                io.emit("user:offline", { userId });
+                console.log(`User ${userId} is now offline`);
+            } else {
+                console.log(`User ${userId} is still online`);
+            }
+        }
+
+        console.log("Online users:", onlineUsers);
     });
 });
 
