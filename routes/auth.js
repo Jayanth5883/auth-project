@@ -120,7 +120,7 @@ router.post("/register", async (req, res) => {
 
         // 5. Bcrypt: Hash the password before storing it; the plain password is not saved.
         const hashedPassword = await bcrypt.hash(password, 10);
-console.log("CHECKING DATABASE INSERT");
+        console.log("CHECKING DATABASE INSERT");
         // Store the validated email and hashed password
         const result = await pool.query(
             `INSERT INTO users (email, password)
@@ -133,7 +133,7 @@ console.log("CHECKING DATABASE INSERT");
         // Add a background job to the email queue.
         // Redis will store this job until the worker processes it.
         await emailQueue.add("welcomeEmail", {
-            
+
             email: email,
         });
         console.log("EMAIL QUEUE JOB ADDED SUCCESSFULLY");
@@ -143,15 +143,15 @@ console.log("CHECKING DATABASE INSERT");
             user: result.rows[0]
         });
 
-     } catch (error) {
-    console.error("REGISTER ERROR:", error);
-    console.error("ERROR MESSAGE:", error.message);
-    console.error("ERROR STACK:", error.stack);
+    } catch (error) {
+        console.error("REGISTER ERROR:", error);
+        console.error("ERROR MESSAGE:", error.message);
+        console.error("ERROR STACK:", error.stack);
 
-    res.status(500).json({
-        message: "Server error"
-    });
-}
+        res.status(500).json({
+            message: "Server error"
+        });
+    }
 });
 
 
@@ -294,18 +294,16 @@ router.post("/login", async (req, res) => {
         // STORE REFRESH TOKEN IN COOKIE
         // --------------------------------------------------
 
+
+        const isProduction = process.env.NODE_ENV === "production";
+
         res.cookie("refreshToken", refreshToken, {
             httpOnly: true,
-
-            // Use true when using HTTPS in production
-            secure: false,
-
-            // Helps protect against CSRF
-            sameSite: "strict",
-
-            // Cookie expires after 7 days
+            secure: isProduction,
+            sameSite: isProduction ? "none" : "lax",
             maxAge: 7 * 24 * 60 * 60 * 1000
         });
+
 
 
         // Send access token to client
@@ -637,7 +635,13 @@ router.post("/refresh", (req, res) => {
 router.post("/logout", (req, res) => {
 
     // Delete refresh token cookie
-    res.clearCookie("refreshToken");
+    const isProduction = process.env.NODE_ENV === "production";
+
+    res.clearCookie("refreshToken", {
+        httpOnly: true,
+        secure: isProduction,
+        sameSite: isProduction ? "none" : "lax"
+    });
 
     res.json({
         message: "Logout successful"

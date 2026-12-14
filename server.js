@@ -31,6 +31,8 @@ import authenticateJWT from "./middleware/authMiddleware.js";
 // Import error handler
 import errorHandler from "./middleware/errorHandler.js";
 
+import cors from "cors";
+
 // Load environment variables
 dotenv.config();
 
@@ -38,17 +40,51 @@ dotenv.config();
 // Create Express application
 const app = express();
 
+// Allow requests from the deployed React frontend
+app.use(cors({
+    origin: "https://workspace-frontend-pied.vercel.app",
+    credentials: true
+}));
+
+// Allowed frontend origins
+const allowedOrigins = [
+    "http://localhost:5173",
+    process.env.FRONTEND_URL
+].filter(Boolean);
+
+// CORS configuration
+const corsOptions = {
+    origin: (origin, callback) => {
+        // Allow requests without an Origin header (e.g. server-to-server)
+        if (!origin || allowedOrigins.includes(origin)) {
+            callback(null, true);
+        } else {
+            callback(new Error("Not allowed by CORS"));
+        }
+    },
+    credentials: true
+};
+
+// Apply CORS to Express
+app.use(cors(corsOptions));
+
 // Create HTTP server using express 
-const httpServer=createServer(app);
+const httpServer = createServer(app);
 
 // Attach Socket.io to the HTTP server 
-const io=new Server(httpServer);
+const io = new Server(httpServer, {
+    cors: {
+        origin: "https://workspace-frontend-pied.vercel.app",
+        methods: ["GET", "POST"],
+        credentials: true
+    }
+});
 
 // Authenticate every incoming Socket.IO connection
 io.use(socketAuthMiddleware);
 
 // Make Socket.Io accessible inside Express routes
-app.set("io",io);
+app.set("io", io);
 
 // Store online users and their socket id's
 
@@ -81,15 +117,15 @@ io.on("connection", (socket) => {
     }
 
     // Private message event
-    socket.on("private:message",(data)=>{
+    socket.on("private:message", (data) => {
         console.log("Private message event recieved:", data);
 
-        const {receiverId,message}=data;
+        const { receiverId, message } = data;
         console.log("Sending to room:", `user:${receiverId}`)
 
         // Send message to the recievers private room
-        io.to(`user:${receiverId}`).emit("private:message",{
-            senderId:userId,
+        io.to(`user:${receiverId}`).emit("private:message", {
+            senderId: userId,
             message
         })
     })
@@ -128,6 +164,7 @@ const PORT = process.env.PORT || 3000;
 // --------------------------------------------------
 
 app.use(express.json());
+app.use(cookieParser());
 
 // Parse the refresh-token cookie so authentication routes can read req.cookies.
 app.use(cookieParser());
@@ -152,7 +189,7 @@ app.use("/api/v2/users", userRoutesV2);
 
 app.use("/api/v1/profile", profileRoutes);
 
-app.use("/api/employees",authenticateJWT,employeeRoutes)
+app.use("/api/employees", authenticateJWT, employeeRoutes)
 
 // --------------------------------------------------
 // MAIN ROUTE
