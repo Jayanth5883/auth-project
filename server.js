@@ -12,6 +12,9 @@ import dotenv from "dotenv";
 // Import cookie-parser
 import cookieParser from "cookie-parser";
 
+// Import CORS
+import cors from "cors";
+
 // Import Swagger
 import swaggerUi from "swagger-ui-express";
 import swaggerSpec from "./swagger.js";
@@ -21,7 +24,7 @@ import authRoutes from "./routes/auth.js";
 import userRoutesV1 from "./routes/v1/users.js";
 import userRoutesV2 from "./routes/v2/users.js";
 import profileRoutes from "./routes/v1/profile.js";
-import employeeRoutes from "./routes/employees.js"
+import employeeRoutes from "./routes/employees.js";
 
 // Import and start email worker
 import "./workers/emailWorker.js";
@@ -31,50 +34,58 @@ import authenticateJWT from "./middleware/authMiddleware.js";
 // Import error handler
 import errorHandler from "./middleware/errorHandler.js";
 
-import cors from "cors";
-
 // Load environment variables
 dotenv.config();
 
 // Create the Express application that receives and dispatches HTTP requests.
-// Create Express application
 const app = express();
 
-// Allow requests from the deployed React frontend
-app.use(cors({
-    origin: "https://workspace-frontend-pied.vercel.app",
-    credentials: true
-}));
+// Render (and most hosts) sit behind a proxy. This is required for
+// secure cookies (sameSite: "none", secure: true) to work correctly.
+app.set("trust proxy", 1);
 
-// Allowed frontend origins
+
+// --------------------------------------------------
+// CORS (single source of truth)
+// --------------------------------------------------
+
+// Allowed frontend origins (no trailing slashes)
 const allowedOrigins = [
     "http://localhost:5173",
+    "https://workspace-frontend-pied.vercel.app",
     process.env.FRONTEND_URL
 ].filter(Boolean);
 
-// CORS configuration
 const corsOptions = {
     origin: (origin, callback) => {
-        // Allow requests without an Origin header (e.g. server-to-server)
+        // Allow requests without an Origin header (e.g. server-to-server, curl)
         if (!origin || allowedOrigins.includes(origin)) {
             callback(null, true);
         } else {
             callback(new Error("Not allowed by CORS"));
         }
     },
-    credentials: true
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"]
 };
 
-// Apply CORS to Express
+// Must come BEFORE body parsers, routes and everything else.
+// This also automatically answers preflight (OPTIONS) requests.
 app.use(cors(corsOptions));
 
-// Create HTTP server using express 
+
+// --------------------------------------------------
+// HTTP SERVER + SOCKET.IO
+// --------------------------------------------------
+
+// Create HTTP server using express
 const httpServer = createServer(app);
 
-// Attach Socket.io to the HTTP server 
+// Attach Socket.io to the HTTP server (reuses the same allowed origins)
 const io = new Server(httpServer, {
     cors: {
-        origin: "https://workspace-frontend-pied.vercel.app",
+        origin: allowedOrigins,
         methods: ["GET", "POST"],
         credentials: true
     }
@@ -87,7 +98,6 @@ io.use(socketAuthMiddleware);
 app.set("io", io);
 
 // Store online users and their socket id's
-
 const onlineUsers = new Map();
 
 io.on("connection", (socket) => {
@@ -118,17 +128,17 @@ io.on("connection", (socket) => {
 
     // Private message event
     socket.on("private:message", (data) => {
-        console.log("Private message event recieved:", data);
+        console.log("Private message event received:", data);
 
         const { receiverId, message } = data;
-        console.log("Sending to room:", `user:${receiverId}`)
+        console.log("Sending to room:", `user:${receiverId}`);
 
-        // Send message to the recievers private room
+        // Send message to the receiver's private room
         io.to(`user:${receiverId}`).emit("private:message", {
             senderId: userId,
             message
-        })
-    })
+        });
+    });
 
     socket.on("disconnect", () => {
         console.log("Client disconnected:", socket.id);
@@ -155,7 +165,6 @@ io.on("connection", (socket) => {
 
 
 // Use the configured port, or default to port 3000 for local development.
-// Get port
 const PORT = process.env.PORT || 3000;
 
 
@@ -164,7 +173,6 @@ const PORT = process.env.PORT || 3000;
 // --------------------------------------------------
 
 app.use(express.json());
-app.use(cookieParser());
 
 // Parse the refresh-token cookie so authentication routes can read req.cookies.
 app.use(cookieParser());
@@ -189,7 +197,8 @@ app.use("/api/v2/users", userRoutesV2);
 
 app.use("/api/v1/profile", profileRoutes);
 
-app.use("/api/employees", authenticateJWT, employeeRoutes)
+app.use("/api/employees", authenticateJWT, employeeRoutes);
+
 
 // --------------------------------------------------
 // MAIN ROUTE
@@ -258,5 +267,5 @@ app.use(errorHandler);
 httpServer.listen(PORT, () => {
     // Start accepting requests after all middleware and routes are registered.
     console.log(`Server running on http://localhost:${PORT}`);
-    console.log("Socket.io server is ready")
+    console.log("Socket.io server is ready");
 });
