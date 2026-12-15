@@ -1,3 +1,4 @@
+
 // Import Express
 import express from "express";
 
@@ -5,6 +6,9 @@ import { createServer } from "node:http";
 import { Server } from "socket.io";
 
 import socketAuthMiddleware from "./middleware/socketAuthMiddleware.js";
+
+// Import PostgreSQL pool
+import pool from "./db.js";
 
 // Import dotenv
 import dotenv from "dotenv";
@@ -37,19 +41,15 @@ import errorHandler from "./middleware/errorHandler.js";
 // Load environment variables
 dotenv.config();
 
-// Create the Express application that receives and dispatches HTTP requests.
+// Create Express application
 const app = express();
 
-// Render (and most hosts) sit behind a proxy. This is required for
-// secure cookies (sameSite: "none", secure: true) to work correctly.
 app.set("trust proxy", 1);
 
-
 // --------------------------------------------------
-// CORS (single source of truth)
+// CORS
 // --------------------------------------------------
 
-// Allowed frontend origins (no trailing slashes)
 const allowedOrigins = [
     "http://localhost:5173",
     "https://workspace-frontend-pied.vercel.app",
@@ -58,7 +58,6 @@ const allowedOrigins = [
 
 const corsOptions = {
     origin: (origin, callback) => {
-        // Allow requests without an Origin header (e.g. server-to-server, curl)
         if (!origin || allowedOrigins.includes(origin)) {
             callback(null, true);
         } else {
@@ -70,19 +69,14 @@ const corsOptions = {
     allowedHeaders: ["Content-Type", "Authorization"]
 };
 
-// Must come BEFORE body parsers, routes and everything else.
-// This also automatically answers preflight (OPTIONS) requests.
 app.use(cors(corsOptions));
-
 
 // --------------------------------------------------
 // HTTP SERVER + SOCKET.IO
 // --------------------------------------------------
 
-// Create HTTP server using express
 const httpServer = createServer(app);
 
-// Attach Socket.io to the HTTP server (reuses the same allowed origins)
 const io = new Server(httpServer, {
     cors: {
         origin: allowedOrigins,
@@ -91,80 +85,358 @@ const io = new Server(httpServer, {
     }
 });
 
-// Authenticate every incoming Socket.IO connection
+// Authenticate every socket connection
 io.use(socketAuthMiddleware);
 
-// Make Socket.Io accessible inside Express routes
+// Make Socket.IO accessible inside Express routes
 app.set("io", io);
 
-// Store online users and their socket id's
+// Store online users and their socket IDs
 const onlineUsers = new Map();
 
+// Prevent simultaneous delivery attempts for the same
+// message within this server instance.
+const messagesBeingDelivered = new Set();
+
+
+// --------------------------------------------------
+// OFFLINE MESSAGE DELIVERY
+// --------------------------------------------------
+
+async function deliverMessageToSocket(targetSocket, pendingMessage) {
+
+    const messageId = String(pendingMessage.id);
+
+    if (messagesBeingDelivered.has(messageId)) {
+        throw new Error("Message delivery already in progress");
+    }
+
+    messagesBeingDelivered.add(messageId);
+
+    try {
+
+        // Send the message and wait for receiver acknowledgement.
+        const acknowledgement = await targetSocket
+            .timeout(10000)
+            .emitWithAck("private:message", {
+                messageId: pendingMessage.id,
+                senderId: String(pendingMessage.sender_id),
+                message: pendingMessage.message,
+                createdAt: pendingMessage.created_at
+            });
+
+        // Delete only after successful acknowledgement.
+        if (acknowledgement?.delivered !== true) {
+            throw new Error("Receiver did not confirm delivery");
+        }
+
+        await pool.query(
+            `DELETE FROM pending_messages
+             WHERE id = $1 AND receiver_id = $2`,
+            [pendingMessage.id, targetSocket.user.id]
+        );
+
+        console.log(
+            `Message ${messageId} delivered and deleted successfully`
+        );
+
+        return true;
+
+    } finally {
+
+        messagesBeingDelivered.delete(messageId);
+
+    }
+}
+
+
+// --------------------------------------------------
+// DELIVER PENDING MESSAGES AFTER RECONNECTION
+// --------------------------------------------------
+
+async function deliverPendingMessages(socket) {
+
+    const receiverId = socket.user.id;
+
+    try {
+
+        console.log(
+            `Checking pending messages for user ${receiverId}`
+        );
+
+        const result = await pool.query(
+            `SELECT id, sender_id, receiver_id, message, created_at
+             FROM pending_messages
+             WHERE receiver_id = $1
+             ORDER BY created_at ASC, id ASC`,
+            [receiverId]
+        );
+
+        const pendingMessages = result.rows;
+
+        console.log(
+            `Found ${pendingMessages.length} pending messages for user ${receiverId}`
+        );
+
+        for (const pendingMessage of pendingMessages) {
+
+            if (!socket.connected) {
+                console.log("Socket disconnected during pending delivery");
+                break;
+            }
+
+            try {
+
+                await deliverMessageToSocket(socket, pendingMessage);
+
+            } catch (error) {
+
+                console.error(
+                    `Could not deliver pending message ${pendingMessage.id}:`,
+                    error.message
+                );
+
+                // Keep the message in PostgreSQL.
+                // Stop this delivery attempt.
+                break;
+
+            }
+
+        }
+
+    } catch (error) {
+
+        console.error("Pending message retrieval failed:", error);
+
+    }
+
+}
+
+
+// --------------------------------------------------
+// SOCKET CONNECTION
+// --------------------------------------------------
+
 io.on("connection", (socket) => {
+
     console.log("Client connected:", socket.id);
 
     const userId = socket.user.id;
+    const userKey = String(userId);
 
-    socket.join(`user:${userId}`);
+    // Join user's private room
+    socket.join(`user:${userKey}`);
+
+    // Join employee notification room
     socket.join("employees");
 
-    // Check whether this is the user's first connection
-    const isFirstConnection = !onlineUsers.has(userId);
+    // Check first connection
+    const isFirstConnection = !onlineUsers.has(userKey);
 
     if (isFirstConnection) {
-        onlineUsers.set(userId, new Set());
+        onlineUsers.set(userKey, new Set());
     }
 
     // Store socket ID
-    onlineUsers.get(userId).add(socket.id);
+    onlineUsers.get(userKey).add(socket.id);
 
     console.log("Online users:", onlineUsers);
 
-    // Notify when the user comes online for the first time
+    // Notify other clients when user comes online
     if (isFirstConnection) {
+
         io.emit("user:online", { userId });
+
         console.log(`User ${userId} is online`);
+
     }
 
-    // Private message event
-    socket.on("private:message", (data) => {
-        console.log("Private message event received:", data);
-
-        const { receiverId, message } = data;
-        console.log("Sending to room:", `user:${receiverId}`);
-
-        // Send message to the receiver's private room
-        io.to(`user:${receiverId}`).emit("private:message", {
-            senderId: userId,
-            message
-        });
+    // Retrieve pending messages after connection
+    deliverPendingMessages(socket).catch(error => {
+        console.error("Pending delivery error:", error);
     });
 
+
+    // --------------------------------------------------
+    // PRIVATE MESSAGE
+    // --------------------------------------------------
+
+    socket.on("private:message", async (data, acknowledge) => {
+
+        try {
+
+            console.log("Private message received:", data);
+
+            const { receiverId, message } = data || {};
+
+            // Validate receiver ID
+            const receiver = Number(receiverId);
+
+            if (!Number.isSafeInteger(receiver) || receiver <= 0) {
+
+                return acknowledge?.({
+                    success: false,
+                    message: "Invalid receiver ID"
+                });
+
+            }
+
+            // Validate message
+            if (
+                typeof message !== "string" ||
+                !message.trim() ||
+                message.length > 10000
+            ) {
+
+                return acknowledge?.({
+                    success: false,
+                    message: "Invalid message"
+                });
+
+            }
+
+            // Do not allow sending to nonexistent receiver IDs.
+            const userExists = await pool.query(
+                "SELECT id FROM users WHERE id = $1",
+                [receiver]
+            );
+
+            if (userExists.rows.length === 0) {
+
+                return acknowledge?.({
+                    success: false,
+                    message: "Receiver does not exist"
+                });
+
+            }
+
+            // ALWAYS save first, whether receiver is online or offline.
+            const insertedMessage = await pool.query(
+                `INSERT INTO pending_messages
+                 (sender_id, receiver_id, message)
+                 VALUES ($1, $2, $3)
+                 RETURNING id, sender_id, receiver_id, message, created_at`,
+                [userId, receiver, message.trim()]
+            );
+
+            const savedMessage = insertedMessage.rows[0];
+
+            console.log(
+                `Message ${savedMessage.id} temporarily stored`
+            );
+
+            const receiverSockets = onlineUsers.get(String(receiver));
+
+            // Receiver is offline
+            if (!receiverSockets || receiverSockets.size === 0) {
+
+                console.log(
+                    `User ${receiver} is offline. Message queued.`
+                );
+
+                return acknowledge?.({
+                    success: true,
+                    status: "queued",
+                    messageId: savedMessage.id,
+                    message: "Message saved for offline delivery"
+                });
+
+            }
+
+            // Receiver is online: attempt delivery to their sockets.
+            const deliveryAttempts = [...receiverSockets]
+                .map(socketId => io.sockets.sockets.get(socketId))
+                .filter(targetSocket => targetSocket?.connected)
+                .map(targetSocket =>
+                    deliverMessageToSocket(targetSocket, savedMessage)
+                );
+
+            try {
+
+                // Any one authenticated receiver socket can acknowledge.
+                await Promise.any(deliveryAttempts);
+
+                console.log(
+                    `Message ${savedMessage.id} delivered to user ${receiver}`
+                );
+
+                return acknowledge?.({
+                    success: true,
+                    status: "delivered",
+                    messageId: savedMessage.id
+                });
+
+            } catch (deliveryError) {
+
+                console.log(
+                    `Message ${savedMessage.id} remains pending`
+                );
+
+                return acknowledge?.({
+                    success: true,
+                    status: "queued",
+                    messageId: savedMessage.id,
+                    message: "Message is waiting for receiver acknowledgement"
+                });
+
+            }
+
+        } catch (error) {
+
+            console.error("Private message error:", error);
+
+            return acknowledge?.({
+                success: false,
+                message: "Unable to process message"
+            });
+
+        }
+
+    });
+
+
+    // --------------------------------------------------
+    // DISCONNECT
+    // --------------------------------------------------
+
     socket.on("disconnect", () => {
+
         console.log("Client disconnected:", socket.id);
 
-        const userSockets = onlineUsers.get(userId);
+        const userSockets = onlineUsers.get(userKey);
 
         if (userSockets) {
+
             userSockets.delete(socket.id);
 
-            // User goes offline only when all connections close
+            // User becomes offline only after all sockets disconnect.
             if (userSockets.size === 0) {
-                onlineUsers.delete(userId);
+
+                onlineUsers.delete(userKey);
 
                 io.emit("user:offline", { userId });
+
                 console.log(`User ${userId} is now offline`);
+
             } else {
+
                 console.log(`User ${userId} is still online`);
+
             }
+
         }
 
         console.log("Online users:", onlineUsers);
+
     });
+
 });
 
 
-// Use the configured port, or default to port 3000 for local development.
+// --------------------------------------------------
+// PORT
+// --------------------------------------------------
+
 const PORT = process.env.PORT || 3000;
 
 
@@ -174,12 +446,11 @@ const PORT = process.env.PORT || 3000;
 
 app.use(express.json());
 
-// Parse the refresh-token cookie so authentication routes can read req.cookies.
 app.use(cookieParser());
 
 
 // --------------------------------------------------
-// SWAGGER DOCUMENTATION
+// SWAGGER
 // --------------------------------------------------
 
 app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
@@ -204,13 +475,13 @@ app.use("/api/employees", authenticateJWT, employeeRoutes);
 // MAIN ROUTE
 // --------------------------------------------------
 
-// Home page
 app.get("/", (req, res) => {
+
     res.send(`
         <!DOCTYPE html>
         <html>
         <head>
-            <title>Auth Project</title>
+            <title>Authentication Server</title>
             <style>
                 body {
                     font-family: Arial, sans-serif;
@@ -245,11 +516,11 @@ app.get("/", (req, res) => {
         <body>
             <h1>Authentication Server</h1>
             <p>Welcome to the Auth Project API.</p>
-
             <a href="/api-docs/">Open Swagger Documentation</a>
         </body>
         </html>
     `);
+
 });
 
 
@@ -265,7 +536,9 @@ app.use(errorHandler);
 // --------------------------------------------------
 
 httpServer.listen(PORT, () => {
-    // Start accepting requests after all middleware and routes are registered.
-    console.log(`Server running on http://localhost:${PORT}`);
-    console.log("Socket.io server is ready");
+
+    console.log(`Server running on port ${PORT}`);
+
+    console.log("Socket.IO server is ready");
+
 });
